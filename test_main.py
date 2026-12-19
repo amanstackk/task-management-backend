@@ -2,15 +2,41 @@ from fastapi.testclient import TestClient
 from main import app
 import pytest
 import main
+import os
+from dotenv import load_dotenv
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from database import get_db
+from models import Base
 
+load_dotenv()
+
+TEST_DATABASE_URL = os.environ["TEST_DATABASE_URL"]
+
+test_engine = create_engine(TEST_DATABASE_URL)
+
+TestingSessionLocal = sessionmaker(bind=test_engine)
 
 client = TestClient(app)
 
 @pytest.fixture(autouse=True)
-def reset_tasks():
-    main.tasks.clear()
-    main.next_task_id = 1
+def reset_database():
+    Base.metadata.create_all(bind=test_engine)
 
+    yield
+
+    Base.metadata.drop_all(bind=test_engine)
+    
+    
+def override_get_db():
+    test_db = TestingSessionLocal()
+    
+    try:
+        yield test_db
+    finally:
+        test_db.close()
+        
+app.dependency_overrides[get_db] = override_get_db
 
 def test_health():
     response = client.get("/health")
