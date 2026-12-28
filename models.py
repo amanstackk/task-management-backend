@@ -3,6 +3,7 @@ from datetime import datetime
 from sqlalchemy import DateTime, func
 from sqlalchemy import ForeignKey
 from sqlalchemy.orm import relationship
+from sqlalchemy import Index
 
 
 class Base(DeclarativeBase):
@@ -11,6 +12,10 @@ class Base(DeclarativeBase):
 
 class Task(Base):
     __tablename__ = "tasks"
+
+    __table_args__ = (
+        Index("ix_tasks_user_completed", "user_id", "completed"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     title: Mapped[str] = mapped_column(nullable=False)

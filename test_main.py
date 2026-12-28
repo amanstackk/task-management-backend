@@ -55,7 +55,26 @@ def auth_headers():
     token = login_response.json()["access_token"]
 
     return {"Authorization": f"Bearer {token}"}
-    
+
+@pytest.fixture
+def multiple_tasks(auth_headers):
+    tasks = []
+
+    for i in range(1, 6):
+        response = client.post(
+            "/tasks",
+            json={
+                "title": f"Task {i}",
+                "description": f"Description {i}"
+            },
+            headers=auth_headers
+        )
+
+        assert response.status_code == 201
+        tasks.append(response.json())
+
+    return tasks
+
 def override_get_db():
     test_db = TestingSessionLocal()
     
@@ -507,4 +526,519 @@ def test_task_list_isolation(
 
     assert response.status_code == 200
     assert response.json()["tasks"] == [owned_task]
+    
+def test_default_pagination(auth_headers, multiple_tasks):
+    response = client.get("/tasks", headers=auth_headers)
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert len(data["tasks"]) == 5
+    assert data["total"] == 5
+    assert data["limit"] == 10
+    assert data["offset"] == 0
+    assert data["has_more"] is False
+    
+def test_custom_pagination(auth_headers, multiple_tasks):
+    response = client.get(
+        "/tasks?limit=2&offset=1",
+        headers=auth_headers
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert len(data["tasks"]) == 2
+    assert data["total"] == 5
+    assert data["limit"] == 2
+    assert data["offset"] == 1
+    assert data["has_more"] is True
+
+    assert data["tasks"][0]["title"] == "Task 2"
+    assert data["tasks"][1]["title"] == "Task 3"
+    
+@pytest.mark.parametrize(
+    "query",
+    [
+        "limit=0",
+        "limit=101",
+        "offset=-1"
+    ]
+)
+def test_invalid_pagination(auth_headers, query):
+    response = client.get(
+        f"/tasks?{query}",
+        headers=auth_headers
+    )
+
+    assert response.status_code == 422
+
+def test_filter_completed(auth_headers, multiple_tasks):
+    task_id = multiple_tasks[0]["id"]
+
+    response = client.patch(
+        f"/tasks/{task_id}",
+        json={"completed": True},
+        headers=auth_headers
+    )
+
+    assert response.status_code == 200
+
+    response = client.get(
+        "/tasks?completed=true",
+        headers=auth_headers
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["total"] == 1
+    assert data["tasks"][0]["id"] == task_id
+    assert data["tasks"][0]["completed"] is True
+    
+def test_filter_incomplete(auth_headers, multiple_tasks):
+    response = client.get(
+        "/tasks?completed=false",
+        headers=auth_headers
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["total"] == 5
+    assert all(
+        task["completed"] is False
+        for task in data["tasks"]
+    )
+    
+@pytest.mark.parametrize(
+    "search, expected_total",
+    [
+        ("Task 2", 1),
+        ("Description 3", 1),
+        ("TASK", 5),
+        ("nonexistent", 0)
+    ]
+)
+def test_search_tasks(
+    auth_headers,
+    multiple_tasks,
+    search,
+    expected_total
+):
+    response = client.get(
+        "/tasks",
+        params={"search": search},
+        headers=auth_headers
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["total"] == expected_total
+    assert len(data["tasks"]) == expected_total
+    
+@pytest.mark.parametrize(
+    "sort_order",
+    ["asc", "desc"]
+)
+def test_sort_tasks(
+    auth_headers,
+    multiple_tasks,
+    sort_order
+):
+    response = client.get(
+        "/tasks",
+        params={
+            "sort_by": "title",
+            "sort_order": sort_order
+        },
+        headers=auth_headers
+    )
+
+    assert response.status_code == 200
+
+    titles = [
+        task["title"]
+        for task in response.json()["tasks"]
+    ]
+
+    assert titles == sorted(
+        [task["title"] for task in multiple_tasks],
+        reverse=(sort_order == "desc")
+    )
+    
+@pytest.mark.parametrize(
+    "query",
+    [
+        "sort_by=invalid",
+        "sort_order=invalid"
+    ]
+)
+def test_invalid_sorting(auth_headers, query):
+    response = client.get(
+        f"/tasks?{query}",
+        headers=auth_headers
+    )
+
+    assert response.status_code == 422
+    
+def test_combined_filters(auth_headers, multiple_tasks):
+    task_id = multiple_tasks[0]["id"]
+
+    client.patch(
+        f"/tasks/{task_id}",
+        json={"completed": True},
+        headers=auth_headers
+    )
+
+    response = client.get(
+        "/tasks",
+        params={
+            "completed": True,
+            "search": "Task"
+        },
+        headers=auth_headers
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["total"] == 1
+    assert data["tasks"][0]["id"] == task_id
+
+def test_user_task_isolation(auth_headers, multiple_tasks):
+    credentials = {
+        "email": "another@example.com",
+        "password": "AnotherPassword123"
+    }
+
+    client.post("/auth/register", json=credentials)
+
+    login = client.post("/auth/login", json=credentials)
+
+    token = login.json()["access_token"]
+
+    another_headers = {
+        "Authorization": f"Bearer {token}"
+    }
+
+    response = client.get(
+        "/tasks",
+        headers=another_headers
+    )
+
+    assert response.status_code == 200
+    assert response.json()["total"] == 0
+    assert response.json()["tasks"] == []
+    
+def test_cannot_access_another_users_task(
+    auth_headers,
+    multiple_tasks
+):
+    task_id = multiple_tasks[0]["id"]
+
+    credentials = {
+        "email": "another@example.com",
+        "password": "AnotherPassword123"
+    }
+
+    client.post("/auth/register", json=credentials)
+
+    login = client.post("/auth/login", json=credentials)
+
+    another_headers = {
+        "Authorization": f"Bearer {login.json()['access_token']}"
+    }
+
+    response = client.get(
+        f"/tasks/{task_id}",
+        headers=another_headers
+    )
+
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == 404
+    
+def test_standardized_validation_error(auth_headers):
+    response = client.get(
+        "/tasks?limit=500",
+        headers=auth_headers
+    )
+
+    assert response.status_code == 422
+
+    data = response.json()
+
+    assert data["error"]["code"] == 422
+    assert data["error"]["message"] == "Validation failed"
+    assert isinstance(data["error"]["details"], list)
+    
+def test_standardized_http_error(auth_headers):
+    response = client.get(
+        "/tasks/-1",
+        headers=auth_headers
+    )
+
+    assert response.status_code == 404
+
+    data = response.json()
+
+    assert data == {
+        "error": {
+            "code": 404,
+            "message": "Task not found",
+            "details": None
+        }
+    }
+# ==========================================
+# V4 FINAL TESTS
+# ==========================================
+
+@pytest.mark.parametrize("offset", [5, 10])
+def test_pagination_out_of_range(
+    auth_headers, multiple_tasks, offset
+):
+    response = client.get(
+        "/tasks",
+        params={"offset": offset},
+        headers=auth_headers
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["tasks"] == []
+    assert data["total"] == 5
+    assert data["has_more"] is False
+
+
+def test_empty_task_list(auth_headers):
+    response = client.get(
+        "/tasks",
+        headers=auth_headers
+    )
+
+    assert response.status_code == 200
+
+    assert response.json() == {
+        "tasks": [],
+        "total": 0,
+        "limit": 10,
+        "offset": 0,
+        "has_more": False
+    }
+
+
+def test_last_page(auth_headers, multiple_tasks):
+    response = client.get(
+        "/tasks",
+        params={"limit": 2, "offset": 4},
+        headers=auth_headers
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert len(data["tasks"]) == 1
+    assert data["total"] == 5
+    assert data["has_more"] is False
+    assert data["tasks"][0]["id"] == multiple_tasks[4]["id"]
+
+
+@pytest.mark.parametrize("search", ["", "a" * 101])
+def test_invalid_search(auth_headers, search):
+    response = client.get(
+        "/tasks",
+        params={"search": search},
+        headers=auth_headers
+    )
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == 422
+
+
+def test_sorting_tie_breaker(auth_headers):
+    task_ids = []
+
+    for _ in range(3):
+        response = client.post(
+            "/tasks",
+            json={
+                "title": "Same title",
+                "description": "Testing tie breaker"
+            },
+            headers=auth_headers
+        )
+
+        assert response.status_code == 201
+        task_ids.append(response.json()["id"])
+
+    response = client.get(
+        "/tasks",
+        params={
+            "sort_by": "title",
+            "sort_order": "desc"
+        },
+        headers=auth_headers
+    )
+
+    assert response.status_code == 200
+
+    returned_ids = [
+        task["id"]
+        for task in response.json()["tasks"]
+    ]
+
+    assert returned_ids == sorted(task_ids)
+
+
+def test_combined_query_parameters(
+    auth_headers, multiple_tasks
+):
+    response = client.get(
+        "/tasks",
+        params={
+            "completed": False,
+            "search": "Task",
+            "sort_by": "title",
+            "sort_order": "desc",
+            "limit": 2,
+            "offset": 1
+        },
+        headers=auth_headers
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["total"] == 5
+    assert data["limit"] == 2
+    assert data["offset"] == 1
+    assert data["has_more"] is True
+
+    assert [
+        task["title"] for task in data["tasks"]
+    ] == ["Task 4", "Task 3"]
+
+
+def test_filtered_user_isolation(
+    auth_headers, second_user_headers, multiple_tasks
+):
+    response = client.post(
+        "/tasks",
+        json={
+            "title": "Task 6",
+            "description": "Second user's task"
+        },
+        headers=second_user_headers
+    )
+
+    assert response.status_code == 201
+    second_task_id = response.json()["id"]
+
+    response = client.get(
+        "/tasks",
+        params={
+            "search": "Task",
+            "completed": False
+        },
+        headers=second_user_headers
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["total"] == 1
+    assert len(data["tasks"]) == 1
+    assert data["tasks"][0]["id"] == second_task_id
+
+
+def test_standardized_authentication_error():
+    response = client.get("/tasks")
+
+    assert response.status_code == 401
+    assert response.headers["WWW-Authenticate"] == "Bearer"
+
+    assert response.json() == {
+        "error": {
+            "code": 401,
+            "message": "Invalid or missing authentication token",
+            "details": None
+        }
+    }
+
+
+def test_internal_server_error():
+    def failing_dependency():
+        raise RuntimeError("Sensitive internal information")
+
+    original_override = app.dependency_overrides.get(get_db)
+
+    app.dependency_overrides[get_db] = failing_dependency
+
+    try:
+        with TestClient(
+            app,
+            raise_server_exceptions=False
+        ) as error_client:
+
+            response = error_client.post(
+                "/auth/login",
+                json={
+                    "email": "test@example.com",
+                    "password": "TestPassword123"
+                }
+            )
+
+        assert response.status_code == 500
+
+        assert response.json() == {
+            "error": {
+                "code": 500,
+                "message": "Internal server error",
+                "details": None
+            }
+        }
+
+        assert "Sensitive internal information" not in response.text
+
+    finally:
+        if original_override is not None:
+            app.dependency_overrides[get_db] = original_override
+        else:
+            app.dependency_overrides.pop(get_db, None)
+
+
+def test_openapi_documentation():
+    response = client.get("/openapi.json")
+
+    assert response.status_code == 200
+
+    schema = response.json()
+    paths = schema["paths"]
+
+    assert "/tasks" in paths
+    assert "/tasks/{task_id}" in paths
+    assert "/auth/register" in paths
+    assert "/auth/login" in paths
+    assert "/auth/me" in paths
+    assert "/health" in paths
+
+    assert "404" in paths["/tasks/{task_id}"]["get"]["responses"]
+    assert "401" in paths["/tasks"]["get"]["responses"]
+    assert "422" in paths["/tasks"]["get"]["responses"]
+    assert "500" in paths["/tasks"]["get"]["responses"]
+    assert "409" in paths["/auth/register"]["post"]["responses"]
+
+    assert "ErrorResponse" in schema["components"]["schemas"]
     
