@@ -1,64 +1,88 @@
-# Task Management Backend
+# Multi-User Task Management Backend
 
-A multi-user RESTful task management backend built with FastAPI and PostgreSQL, featuring secure authentication, user-specific task management, persistent storage, automated testing, and containerized deployment.
+A containerized REST API built with FastAPI and PostgreSQL, featuring JWT authentication, user-specific task management, advanced querying, database migrations, and automated testing.
 
 ## Features
 
-- Complete task CRUD operations
-- User registration and authentication
-- JWT-based authorization
+- User registration and login
+- JWT-based authentication with token expiration
 - Secure password hashing
-- User-specific task ownership and access control
-- Persistent PostgreSQL storage
-- SQLAlchemy ORM and database session management
+- User-specific task ownership and authorization
+- Complete CRUD operations
+- Pagination, filtering, searching, and sorting
+- Standardized error responses
+- PostgreSQL persistence using SQLAlchemy ORM
 - Database migrations using Alembic
-- Request and response validation using Pydantic
-- Pagination, filtering, and sorting
-- Structured error handling
-- Automated unit and integration testing
-- Interactive API documentation
+- Composite database indexing
+- Automated API and integration tests
 - Docker-based deployment
-- Environment-based configuration
-- Application health monitoring
+- Container health checks
+- Interactive Swagger documentation
 
 ## Tech Stack
 
 | Technology | Purpose |
 |---|---|
-| Python | Programming language |
+| Python | Backend programming |
 | FastAPI | REST API framework |
 | PostgreSQL | Relational database |
 | SQLAlchemy | Object-relational mapping |
 | Alembic | Database migrations |
-| Pydantic | Data validation and serialization |
-| JWT | Authentication and authorization |
-| Uvicorn | ASGI server |
-| pytest | Automated testing |
+| Pydantic | Request and response validation |
+| PyJWT | Authentication tokens |
+| pwdlib | Password hashing |
+| Pytest | Automated testing |
 | Docker | Containerization |
 | Docker Compose | Multi-container orchestration |
+| Uvicorn | ASGI server |
 
-## System Architecture
+## Architecture
 
 ```text
 Client
   |
   v
-FastAPI REST API
+FastAPI Application
   |
-  v
-Request Validation
+  +-- Authentication and Authorization
   |
-  v
-Authentication & Authorization
+  +-- Request Validation
   |
-  v
-Business Logic
+  +-- API Routers
+  |
+  +-- Exception Handlers
   |
   v
 SQLAlchemy ORM
   |
   v
-PostgreSQL Database
+PostgreSQL
+```
+
+## Project Structure
+
+```text
+task-management-backend/
+├── routers/
+│   ├── auth.py
+│   └── tasks.py
+├── alembic/
+├── main.py
+├── database.py
+├── models.py
+├── schemas.py
+├── security.py
+├── dependencies.py
+├── exceptions.py
+├── test_main.py
+├── alembic.ini
+├── requirements.txt
+├── Dockerfile
+├── docker-compose.yml
+├── .dockerignore
+├── .gitignore
+├── .env.example
+└── README.md
 ```
 
 ## API Endpoints
@@ -67,172 +91,122 @@ PostgreSQL Database
 
 | Method | Endpoint | Description |
 |---|---|---|
-| POST | /auth/register | Register a new user |
-| POST | /auth/login | Authenticate user and generate access token |
+| POST | /auth/register | Register a user |
+| POST | /auth/login | Obtain an access token |
+| GET | /auth/me | Retrieve authenticated user |
 
 ### Task Management
 
+All task endpoints require authentication.
+
 | Method | Endpoint | Description |
 |---|---|---|
-| GET | /tasks | Retrieve authenticated user's tasks |
-| POST | /tasks | Create a new task |
-| GET | /tasks/{task_id} | Retrieve a specific task |
-| PATCH | /tasks/{task_id} | Partially update a task |
-| DELETE | /tasks/{task_id} | Delete a task |
+| POST | /tasks | Create a task |
+| GET | /tasks | List owned tasks |
+| GET | /tasks/{id} | Retrieve a task |
+| PATCH | /tasks/{id} | Update a task |
+| DELETE | /tasks/{id} | Delete a task |
 
 ### System
 
 | Method | Endpoint | Description |
 |---|---|---|
-| GET | / | Application information |
+| GET | / | API welcome message |
 | GET | /health | Application health check |
-| GET | /docs | Interactive Swagger documentation |
-| GET | /redoc | Alternative API documentation |
+| GET | /docs | Interactive API documentation |
 
-## Database Design
+## Advanced Querying
 
-### Users
+The task listing endpoint supports:
 
-| Field | Description |
+| Parameter | Description |
 |---|---|
-| id | Unique user identifier |
-| email | Unique email address |
-| password_hash | Securely hashed password |
-| created_at | Account creation timestamp |
+| limit | Maximum number of results |
+| offset | Number of records to skip |
+| completed | Filter by completion status |
+| search | Search titles and descriptions |
+| sort_by | Sort by ID, title, or completion status |
+| sort_order | Ascending or descending order |
 
-### Tasks
+Example:
 
-| Field | Description |
-|---|---|
-| id | Unique task identifier |
-| user_id | Foreign key referencing the task owner |
-| title | Task title |
-| description | Task description |
-| completed | Task completion status |
-| created_at | Task creation timestamp |
-| updated_at | Last modification timestamp |
-
-### Entity Relationship
-
-```text
-Users (1) ─────────── (N) Tasks
+```http
+GET /tasks?limit=10&offset=0&completed=false&sort_by=title&sort_order=asc
 ```
-
-Each user can own multiple tasks, while each task belongs to exactly one user.
 
 ## Getting Started
 
 ### Prerequisites
 
-- Python 3.12 or above
-- PostgreSQL
+- Docker Desktop
+- Docker Compose
 - Git
-- Docker and Docker Compose (optional)
 
-### Clone the Repository
+### Installation
+
+Clone the repository:
 
 ```bash
 git clone https://github.com/amanstackk/task-management-backend.git
 cd task-management-backend
 ```
 
-### Create a Virtual Environment
+Create the environment configuration:
 
 ```bash
-python -m venv .venv
+cp .env.example .env
 ```
 
-Windows (Git Bash):
+Configure database credentials and a secure JWT secret in `.env`. The encoded PostgreSQL password must be URL-encoded for use in the database connection string.
+
+Generate a secure secret using:
 
 ```bash
-source .venv/Scripts/activate
+python -c "import secrets; print(secrets.token_hex(32))"
 ```
 
-Linux/macOS:
+Start the application:
 
 ```bash
-source .venv/bin/activate
+docker compose up -d --build --wait
 ```
 
-### Install Dependencies
+Database migrations are applied automatically during API startup.
+
+### Access the Application
+
+- API: http://localhost:8001
+- Swagger UI: http://localhost:8001/docs
+- Health endpoint: http://localhost:8001/health
+
+### Stop the Application
 
 ```bash
-pip install -r requirements.txt
+docker compose down
 ```
 
-### Environment Configuration
+Database records are preserved using a named Docker volume.
 
-Create a `.env` file in the project root:
+## Database Design
 
-```env
-DATABASE_URL=postgresql://username:password@localhost:5432/task_management
-SECRET_KEY=your_secure_secret_key
-ALGORITHM=HS256
-ACCESS_TOKEN_EXPIRE_MINUTES=30
-```
+The application uses two primary entities:
 
-### Apply Database Migrations
+- **Users:** Account information, hashed passwords, and creation timestamps.
+- **Tasks:** Task title, description, completion status, and owner reference.
 
-```bash
-alembic upgrade head
-```
+A one-to-many relationship connects users to their tasks.
 
-### Start the Application
-
-```bash
-uvicorn main:app --reload
-```
-
-The application runs at:
-
-```text
-http://127.0.0.1:8000
-```
-
-## API Usage
-
-### Create a Task
-
-```http
-POST /tasks
-Authorization: Bearer <access_token>
-Content-Type: application/json
-```
-
-Request body:
-
-```json
-{
-    "title": "Complete backend project",
-    "description": "Implement database integration"
-}
-```
-
-### Update a Task
-
-```http
-PATCH /tasks/1
-Authorization: Bearer <access_token>
-Content-Type: application/json
-```
-
-Request body:
-
-```json
-{
-    "completed": true
-}
-```
-
-## API Documentation
-
-FastAPI automatically generates interactive API documentation.
-
-- Swagger UI: http://127.0.0.1:8000/docs
-- ReDoc: http://127.0.0.1:8000/redoc
-- OpenAPI Schema: http://127.0.0.1:8000/openapi.json
+A composite index on `user_id` and `completed` supports user-specific task filtering.
 
 ## Testing
+
+Configure a separate PostgreSQL test database using `TEST_DATABASE_URL`.
+
+Install dependencies:
+
+```bash
+python -m pip install -r requirements.txt
+```
 
 Run the automated test suite:
 
@@ -240,59 +214,36 @@ Run the automated test suite:
 python -m pytest -v
 ```
 
-The test suite covers:
-
-- Task creation, retrieval, updating, and deletion
-- Request and response validation
-- Invalid input handling
-- Authentication and authorization
-- Task ownership and access control
-- Database persistence
-- Test isolation
-- Application health checks
-
-## Docker Deployment
-
-Build and start the application and database containers:
-
-```bash
-docker compose up --build
-```
-
-Stop the containers:
-
-```bash
-docker compose down
-```
+The test suite covers CRUD operations, authentication, authorization, input validation, user isolation, pagination, filtering, sorting, and error handling.
 
 ## Security
 
-- Secure password hashing
-- Expiring JWT access tokens
-- Protected API endpoints
-- User-level resource authorization
-- Input validation using Pydantic
-- Explicit response schemas to prevent accidental data exposure
-- Environment-based secret management
-- Parameterized database operations through SQLAlchemy
+- Passwords are stored as hashes.
+- JWT access tokens have expiration times.
+- Users can access only their own tasks.
+- Environment secrets are excluded from version control.
+- The API container runs as a non-root user.
+- PostgreSQL is not exposed directly to the host.
+- The local API is bound to localhost.
+- Python dependencies are checked using pip-audit.
 
-## Engineering Practices
+## Engineering Concepts Demonstrated
 
-- Separation of concerns
-- RESTful API design
-- Relational database normalization
-- Database indexing
-- Connection pooling
+- REST API design
+- Relational database modeling
 - Dependency injection
-- Consistent HTTP status codes
-- Automated regression testing
-- Database schema versioning
-- Reproducible containerized environments
+- Database session management
+- Authentication and authorization
+- Database indexing and migrations
+- Integration testing
+- Container networking
+- Persistent storage
+- Service health checks
 
-## Author
+## Future Improvements
 
-Aman Shrivastava
-
-B.Tech — Computer Science and Engineering
-
-GitHub: [amanstackk](https://github.com/amanstackk)
+- Refresh token rotation
+- API rate limiting
+- Continuous integration
+- Structured logging and monitoring
+- Production deployment with HTTPS
